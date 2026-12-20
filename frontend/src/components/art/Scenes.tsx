@@ -311,6 +311,27 @@ function ArtImageToImage() {
   );
 }
 
+function ArtImageEdit() {
+  return (
+    <>
+      <path d="M78 30 L90 24 Q100 32 110 24 L122 30 L134 44 L124 52 L120 48 L120 88 L80 88 L80 48 L76 52 L66 44Z" strokeLinejoin="round" />
+      <motion.path
+        d="M78 30 L90 24 Q100 32 110 24 L122 30 L134 44 L124 52 L120 48 L120 88 L80 88 L80 48 L76 52 L66 44Z"
+        fill="currentColor"
+        stroke="none"
+        animate={{ fillOpacity: [0.08, 0.45, 0.08] }}
+        transition={loop(4)}
+      />
+      <motion.g animate={{ rotate: [-8, 8, -8], x: [-4, 4, -4] }} transition={loop(4)} style={{ originX: "140px", originY: "70px" }}>
+        <line x1="140" y1="70" x2="122" y2="96" strokeLinecap="round" />
+        <circle cx="142" cy="66" r="4" fill="currentColor" stroke="none" />
+      </motion.g>
+      <motion.circle cx="58" cy="30" r="3" fill="currentColor" stroke="none" animate={{ opacity: [0, 1, 0] }} transition={loop(2.4)} />
+      <motion.circle cx="148" cy="94" r="2.5" fill="currentColor" stroke="none" animate={{ opacity: [0, 1, 0] }} transition={loop(2.4, 1.2)} />
+    </>
+  );
+}
+
 const ART: Record<TaskKey, () => JSX.Element> = {
   text_to_video: ArtTextToVideo,
   image_to_video: ArtImageToVideo,
@@ -318,6 +339,7 @@ const ART: Record<TaskKey, () => JSX.Element> = {
   face_swap: ArtFaceSwap,
   video_to_video: ArtVideoToVideo,
   image_to_image: ArtImageToImage,
+  image_edit: ArtImageEdit,
 };
 
 /**

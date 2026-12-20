@@ -26,16 +26,29 @@ tasks:
       width: 1024
       height: 1024
   image_to_image:
-    space: aet256/Qwen-Image-Edit-Rapid-AIO-Loras-Experimental
+    space: PGausL/Qwen-Image-Edit-Rapid-AIO-Loras-Experimental
     api_name: /infer
     params:
       input_image_1: '{image}'
       input_image_2: '{image}'
       prompt: '{prompt}'
       lora_adapter: None
-      randomize_seed: true,
-      steps: 4,
+      randomize_seed: true
+      steps: 4
       guidance_scale: 1.0
+  image_edit:
+    # FLUX.1 Kontext (official Black Forest Labs Space): precise edits that keep the same person, e.g. clothes
+    # colour, retouching, sharpening. Alternative when it works: linoyts/Qwen-Image-Edit-2511-Fast (api /infer,
+    # images: [{image: '{image}', caption: null}], num_inference_steps 4, height/width 256 = keep input size).
+    space: black-forest-labs/FLUX.1-Kontext-Dev
+    api_name: /infer
+    params:
+      input_image: '{image}'
+      prompt: '{prompt}'
+      seed: 0
+      randomize_seed: true
+      guidance_scale: 2.5
+      steps: 28
   face_swap:
     space: hugging-apps/bfs-best-face-swap
     api_name: /face_swap

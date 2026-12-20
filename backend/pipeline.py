@@ -8,9 +8,10 @@ Usage:
   python pipeline.py video_to_video --prompt "anime style" --video clip.mp4
   python pipeline.py text_to_image  --prompt "sunset over a calm sea"
   python pipeline.py image_to_image --prompt "make it golden hour" --image photo.jpg
+  python pipeline.py image_edit --prompt "change the shirt to navy blue" --image photo.jpg
   python pipeline.py face_swap      --prompt "caption idea" --face face.jpg --image scene.jpg
 """
-import argparse, glob, hashlib, json, os, random, re, socket, subprocess, tempfile, time
+import argparse, glob, hashlib, json, os, random, re, shutil, socket, subprocess, tempfile, time
 from pathlib import Path
 
 import httpx
@@ -33,19 +34,23 @@ OUT = Path("output"); OUT.mkdir(exist_ok=True)
 
 # ---------------------------------------------------------------- 1. Generate
 def _fill(params, prompt, image, video, face=None):
-    out = {}
-    for k, v in params.items():
+    """Put the prompt and files into a task's params. Placeholders may sit inside lists and dicts too
+    (e.g. a gallery input: images: [{image: '{image}'}])."""
+    def one(v):
+        if isinstance(v, dict):
+            return {k: one(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [one(x) for x in v]
         if isinstance(v, str):
             if v == "{image}":
-                v = handle_file(image)
-            elif v == "{video}":
-                v = handle_file(video)
-            elif v == "{face}":
-                v = handle_file(face)
-            else:
-                v = v.replace("{prompt}", prompt)
-        out[k] = v
-    return out
+                return handle_file(image)
+            if v == "{video}":
+                return handle_file(video)
+            if v == "{face}":
+                return handle_file(face)
+            return v.replace("{prompt}", prompt)
+        return v
+    return one(params)
 
 
 def _find_file(result, last=False):
@@ -353,7 +358,7 @@ def _generate(task, prompt, image=None, video=None, override=None, face=None, st
             target_dir = Path(out_dir) if out_dir else OUT
             target_dir.mkdir(parents=True, exist_ok=True)
             final = target_dir / f"{task}_{int(time.time())}{ext}"
-            Path(path).replace(final)
+            shutil.move(path, final)   # Gradio's temp folder may be on another drive (C:), where a rename fails
             print(f"[gen] saved {final} (via {account_label})")
             if token:
                 clear_quota(token)
@@ -368,6 +373,13 @@ def _generate(task, prompt, image=None, video=None, override=None, face=None, st
             if _is_network_error(e):
                 raise RuntimeError(
                     "Can't reach Hugging Face. Check your internet connection (or VPN / DNS), then try again."
+                ) from e
+
+            # The Space was deleted, renamed or made private: every account gets the same 404
+            if "repository not found" in err_str.lower():
+                raise RuntimeError(
+                    f"The Hugging Face Space '{t['space']}' no longer exists (deleted, renamed or made private). "
+                    f"Pick another Space for {task} in config.yaml or on the Settings page."
                 ) from e
 
             # A bad input (wrong option value, missing file...) fails the same way on every account,

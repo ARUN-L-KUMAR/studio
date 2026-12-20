@@ -1,4 +1,4 @@
-import { Clapperboard, Film, Image, ImagePlus, ScanFace, Video, type LucideIcon } from "lucide-react";
+import { Clapperboard, Film, Image, ImagePlus, ScanFace, Shirt, Video, type LucideIcon } from "lucide-react";
 import type { TaskKey } from "../api/types";
 
 export interface TaskMeta {
@@ -92,7 +92,7 @@ export const TASKS: TaskMeta[] = [
     key: "image_to_image",
     title: "Image to Image",
     desc: "Re-imagine and edit scene styling",
-    tag: "Image Edit",
+    tag: "Qwen Rapid AIO",
     icon: ImagePlus,
     needsImage: true,
     needsVideo: false,
@@ -100,6 +100,22 @@ export const TASKS: TaskMeta[] = [
     presets: [
       "Transform daytime lighting to dramatic dusk golden hour with glowing city lights",
       "Enhance into modern editorial magazine cover style, high fashion colors",
+    ],
+  },
+  {
+    key: "image_edit",
+    title: "Image Edit",
+    desc: "Change clothes colour, retouch and sharpen, same person",
+    tag: "FLUX.1 Kontext",
+    icon: Shirt,
+    needsImage: true,
+    needsVideo: false,
+    needsFace: false,
+    presets: [
+      "Change the shirt colour to navy blue. Keep the person, face, pose, background and lighting exactly the same.",
+      "Change the pants to black and the shirt to white. Keep everything else exactly the same.",
+      "Enhance the photo: sharper details, clear skin texture, natural colours, remove blur and noise. Keep the person identical.",
+      "Professional portrait retouch: even skin tone, brighter eyes, crisp focus on the face, keep the same person and outfit.",
     ],
   },
 ];

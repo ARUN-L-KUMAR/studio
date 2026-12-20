@@ -165,7 +165,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const t = over?.task ?? task;
     if (!text) return toast("Please enter a prompt or idea", "error");
     if (!over) {
-      if (["image_to_video", "image_to_image"].includes(t) && !uploads.image)
+      if (["image_to_video", "image_to_image", "image_edit"].includes(t) && !uploads.image)
         return toast("Please upload an input image for this task", "error");
       if (t === "video_to_video" && !uploads.video) return toast("Please upload an input video for this task", "error");
       if (t === "face_swap" && (!uploads.face || !uploads.image))

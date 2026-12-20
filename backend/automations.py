@@ -41,9 +41,9 @@ FILE = Path(os.environ.get("APP_AUTOMATIONS_FILE") or BASE / "automations.json")
 
 CATCH_UP = timedelta(minutes=120)       # a missed time is still run if it is less than this late
 RETRY_AFTER = timedelta(minutes=5)      # after a problem (AI down, empty folder) wait this long before trying again
-FILE_TASKS = {"image_to_video": "image", "image_to_image": "image", "face_swap": "image", "video_to_video": "video"}
+FILE_TASKS = {"image_to_video": "image", "image_to_image": "image", "image_edit": "image", "face_swap": "image", "video_to_video": "video"}
 # the inputs (roles) each pipeline needs, and what kind of file each one is
-FILE_ROLES = {"image_to_video": ["image"], "image_to_image": ["image"], "face_swap": ["image", "face"], "video_to_video": ["video"]}
+FILE_ROLES = {"image_to_video": ["image"], "image_to_image": ["image"], "image_edit": ["image"], "face_swap": ["image", "face"], "video_to_video": ["video"]}
 ROLE_KIND = {"image": "image", "face": "image", "video": "video"}
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 VIDEO_EXTS = (".mp4", ".mov")

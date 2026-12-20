@@ -4,7 +4,8 @@ export type TaskKey =
   | "text_to_image"
   | "face_swap"
   | "video_to_video"
-  | "image_to_image";
+  | "image_to_image"
+  | "image_edit";
 
 export interface HfAccount {
   index: number;

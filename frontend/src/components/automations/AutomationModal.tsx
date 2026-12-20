@@ -27,6 +27,7 @@ function roleInfo(pipeline: TaskKey, role: Role) {
 const RESULT: Partial<Record<TaskKey, string>> = {
   image_to_video: "animates it into a new video",
   image_to_image: "edits it into a new image",
+  image_edit: "edits it into a new image",
   video_to_video: "restyles it into a new video",
   face_swap: "swaps the reference face onto the target, creating a new image",
 };

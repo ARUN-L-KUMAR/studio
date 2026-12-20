@@ -146,7 +146,7 @@ class BatchAddRequest(BaseModel):
     face: Optional[str] = None
 
 # which files each pipeline needs besides the prompt
-TASK_INPUTS = {"image_to_video": ["image"], "image_to_image": ["image"], "video_to_video": ["video"], "face_swap": ["image", "face"]}
+TASK_INPUTS = {"image_to_video": ["image"], "image_to_image": ["image"], "image_edit": ["image"], "video_to_video": ["video"], "face_swap": ["image", "face"]}
 INPUT_LABELS = {"image": "a photo", "video": "a video", "face": "a reference face photo"}
 
 class ConfigUpdateRequest(BaseModel):
