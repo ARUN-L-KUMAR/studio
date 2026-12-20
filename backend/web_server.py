@@ -862,7 +862,7 @@ def ig_account_posts(account_id: str, limit: int = 24, after: str = ""):
 def add_ig_account(payload: AccountTokenRequest):
     import instagram_api
     added = _official_call(instagram_api.add_account, payload.token)
-    who = "@" + (added.get("username") or added["id"])
+    who = ", ".join("@" + n for n in added.get("usernames") or [added.get("username") or added["id"]])
     return {"status": "success", "message": f"{'Updated the token for' if added['updated'] else 'Connected'} {who}.", "account": added}
 
 @app.delete("/api/instagram/accounts/{account_id}")
@@ -917,7 +917,7 @@ def save_official_settings(payload: InstagramApiSettings):
         messages.append("Cloudinary link saved.")
     if (payload.token or "").strip():
         added = _official_call(instagram_api.add_account, payload.token)
-        messages.append(f"Connected @{added.get('username') or added['id']}.")
+        messages.append("Connected " + ", ".join("@" + n for n in added.get("usernames") or [added.get("username") or added["id"]]) + ".")
     return {"status": "success", "message": " ".join(messages)}
 
 # --- Scheduler: runs queued jobs at their time while the server is running ---

@@ -386,7 +386,7 @@ export default function Settings() {
                 {igBusy ? <Spinner /> : <Save className="ic" />}<span>{igBusy ? "Checking with Instagram" : "Connect account"}</span>
               </button>
               <p className="hint mt-3">
-                Each account must be added to your Meta app as an Instagram Tester, and you generate its token there. Tokens last 60 days and renew by themselves about every 20 days while the server runs.
+                Each account must be added to your Meta app as an Instagram Tester, and you generate its token there. Both kinds of token work: from "API setup with Instagram login" (starts with IGAA, lasts 60 days and renews by itself while the server runs) or, in newer apps, from "API setup with Unified login" (one token can connect several accounts; it lasts as long as you chose in the app).
               </p>
             </div>
           </Reveal>

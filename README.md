@@ -68,8 +68,9 @@ Open <http://localhost:8000>. For development with hot reload run `npm run dev` 
 ## Instagram
 
 1. The Instagram account must be a **Business or Creator** account.
-2. In Settings, add each account with its access token (Instagram API with Instagram Login) and add your Cloudinary URL, which hosts the media for the official API.
-3. Tokens last 60 days and are renewed automatically while the server runs.
+2. In Settings, add each account with its access token and add your Cloudinary URL, which hosts the media for the official API. Two kinds of token work:
+   - **API setup with Instagram login** (older Meta apps): a token per account, starting with `IGAA`. It lasts 60 days and is renewed automatically while the server runs.
+   - **API setup with Unified login** (the only option in newer Meta apps): a system-user token. Pasting it connects every Instagram account it was given. It is not renewed by the app; it lasts as long as you chose when you set up the configuration.
 
 Songs on posts use a phone-style login (username and password, or a session ID) in addition to the official API.
 

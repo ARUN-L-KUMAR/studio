@@ -1,11 +1,14 @@
 """
-Official Instagram publishing ("Instagram API with Instagram Login", graph.instagram.com), for ONE OR MORE accounts.
+Official Instagram publishing, for ONE OR MORE accounts. Two kinds of token are accepted:
+  - "Instagram API with Instagram Login" (graph.instagram.com): one token per account, lasts 60 days and is renewed
+    automatically about every 20 days.
+  - "Instagram API with Unified login", the only setup newer Meta apps offer (graph.facebook.com): a system-user token
+    that can cover several Instagram accounts and is not renewed here (it lasts as long as was chosen in the app).
 
 Each account has its own access token (ig_accounts.json). Pictures and videos must be reachable at a public URL, so
 each file is uploaded to Cloudinary first (CLOUDINARY_URL in .env, shared by all accounts).
 
 Supports: one photo, one Reel, and a carousel of 2-10 items (pictures and/or videos). It cannot attach Instagram songs.
-Tokens last 60 days; each one is renewed automatically about every 20 days.
 
 An account given as None means the default account. The first account is imported from IG_USER_ID / IG_ACCESS_TOKEN
 in .env the first time this module is used.
@@ -19,7 +22,8 @@ from pathlib import Path
 
 import requests
 
-GRAPH = "https://graph.instagram.com/v26.0"
+GRAPH = "https://graph.instagram.com/v26.0"          # Instagram Login tokens
+FB_GRAPH = "https://graph.facebook.com/v26.0"        # Unified login tokens
 BASE = Path(__file__).resolve().parent
 ACCOUNTS_FILE = BASE / "ig_accounts.json"
 REFRESH_AFTER_DAYS = 20
@@ -32,7 +36,8 @@ class InstagramApiError(RuntimeError):
 
 # ====================================================================== account storage
 def _load() -> dict:
-    """{"default": id, "accounts": [{id, username, user_id, token, added_at, refreshed_at}]}.
+    """{"default": id, "accounts": [{id, username, user_id, token, added_at, refreshed_at, api?}]}.
+    api is "facebook" for a Unified login token; missing means Instagram Login.
     Imports the account from .env once, so an existing setup keeps working."""
     try:
         data = json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8"))
@@ -89,7 +94,7 @@ def _fill_missing_usernames():
     for a in accounts():
         if not a.get("username"):
             try:
-                info = _call("GET", "me", a["token"], params={"fields": "username"}, timeout=10)
+                info = _call("GET", _self_path(a), a["token"], params={"fields": "username"}, timeout=10)
                 _remember_username(a, info.get("username"))
             except Exception:
                 pass
@@ -101,10 +106,26 @@ def public_accounts() -> list:
     d = default_id()
     out = []
     for a in accounts():
-        age = (time.time() - a["refreshed_at"]) / 86400 if a.get("refreshed_at") else None
         out.append({"id": str(a["id"]), "username": a.get("username"), "default": str(a["id"]) == str(d),
-                    "days_left": None if age is None else max(0, round(60 - age))})
+                    "days_left": _days_left(a)})
     return out
+
+
+def _is_unified(a: dict) -> bool:
+    return a.get("api") == "facebook"
+
+
+def _self_path(a: dict) -> str:
+    """Path that describes the account itself: "me" for an Instagram Login token. A Unified login token belongs to a
+    system user, so there the account is addressed by its id."""
+    return str(a["user_id"]) if _is_unified(a) else "me"
+
+
+def _days_left(a: dict):
+    """Days until an Instagram Login token expires; None for Unified login tokens, whose lifetime is set in the app."""
+    if _is_unified(a) or not a.get("refreshed_at"):
+        return None
+    return max(0, round(60 - (time.time() - a["refreshed_at"]) / 86400))
 
 
 def _creds(account=None):
@@ -115,27 +136,62 @@ def _creds(account=None):
     return str(a["user_id"]), a["token"], a
 
 
+def _store_account(d: dict, uid: str, username, token: str, api=None) -> bool:
+    """Add or update one account in `d` (not saved yet). Returns True when it was already there."""
+    now = time.time()
+    acc = next((a for a in d["accounts"] if str(a["id"]) == uid), None)
+    was_there = acc is not None
+    if was_there:
+        acc.update(token=token, username=username or acc.get("username"), user_id=uid, refreshed_at=now)
+    else:
+        acc = {"id": uid, "username": username, "user_id": uid, "token": token, "added_at": now, "refreshed_at": now}
+        d["accounts"].append(acc)
+    if api:
+        acc["api"] = api
+    else:
+        acc.pop("api", None)
+    if not d.get("default"):
+        d["default"] = uid
+    return was_there
+
+
+def _unified_accounts(token: str) -> list:
+    """Instagram accounts a Unified login (system user) token was given: [{"id", "username"}]."""
+    body = _call("GET", "me/assigned_instagram_accounts", token, base=FB_GRAPH, params={"fields": "id,username"})
+    return [x for x in body.get("data", []) if x.get("id")]
+
+
 def add_account(token: str) -> dict:
-    """Add (or update) an account from its token alone: Instagram tells us the user id and username."""
+    """Add (or update) accounts from a token alone: Instagram tells us the user id and username.
+    An Instagram Login token is one account. A Unified login token adds every Instagram account it was given."""
     token = token.strip()
     if not token:
         raise InstagramApiError("Paste the access token for the account.")
-    info = _call("GET", "me", token, params={"fields": "user_id,username,account_type"})
+    try:
+        info = _call("GET", "me", token, base=GRAPH, params={"fields": "user_id,username,account_type"})
+    except InstagramApiError as ig_error:
+        try:
+            found = _unified_accounts(token)
+        except InstagramApiError as fb_error:
+            raise (fb_error if token.startswith("EAA") else ig_error)
+        if not found:
+            raise InstagramApiError("This token works, but no Instagram account was shared with it. In the Meta app, "
+                                    "generate the token again and tick the Instagram account when asked.")
+        d = _load()
+        updated = [_store_account(d, str(x["id"]), x.get("username"), token, api="facebook") for x in found]
+        _save(d)
+        first = found[0]
+        return {"id": str(first["id"]), "username": first.get("username"), "account_type": None,
+                "updated": all(updated), "count": len(found),
+                "usernames": [x.get("username") or str(x["id"]) for x in found]}
     uid = str(info.get("user_id") or info.get("id") or "")
     if not uid:
         raise InstagramApiError("Instagram did not say which account this token belongs to.")
     d = _load()
-    now = time.time()
-    existing = next((a for a in d["accounts"] if str(a["id"]) == uid), None)
-    if existing:
-        existing.update(token=token, username=info.get("username"), refreshed_at=now)
-    else:
-        d["accounts"].append({"id": uid, "username": info.get("username"), "user_id": uid, "token": token,
-                              "added_at": now, "refreshed_at": now})
-    if not d.get("default"):
-        d["default"] = uid
+    updated = _store_account(d, uid, info.get("username"), token)
     _save(d)
-    return {"id": uid, "username": info.get("username"), "account_type": info.get("account_type"), "updated": bool(existing)}
+    return {"id": uid, "username": info.get("username"), "account_type": info.get("account_type"), "updated": updated,
+            "count": 1, "usernames": [info.get("username") or uid]}
 
 
 def remove_account(account: str):
@@ -234,11 +290,21 @@ def _remember_username(account: dict, username):
 
 
 # ====================================================================== low-level API
+def _base_for(tok: str) -> str:
+    """API host for a stored token: graph.facebook.com for Unified login accounts, graph.instagram.com otherwise."""
+    for a in accounts():
+        if a.get("token") == tok:
+            return FB_GRAPH if _is_unified(a) else GRAPH
+    return GRAPH
+
+
 def _call(method, path, tok, **kw):
-    """Call the API and turn Instagram's error body into a readable message (never including the token)."""
+    """Call the API and turn Instagram's error body into a readable message (never including the token).
+    `base` picks the host; by default it follows the account the token belongs to."""
     params = dict(kw.pop("params", {}) or {})
     params["access_token"] = tok
-    r = requests.request(method, f"{GRAPH}/{path}", params=params if method == "GET" else None,
+    base = kw.pop("base", None) or _base_for(tok)
+    r = requests.request(method, f"{base}/{path}", params=params if method == "GET" else None,
                          data={**(kw.pop("data", {}) or {}), "access_token": tok} if method == "POST" else None,
                          timeout=kw.pop("timeout", 60))
     try:
@@ -424,10 +490,10 @@ def status(account=None) -> dict:
         return out
     out["id"] = str(acc["id"])
     out["default"] = str(acc["id"]) == str(default_id())
-    if acc.get("refreshed_at"):
-        out["days_left"] = max(0, round(60 - (time.time() - acc["refreshed_at"]) / 86400))
+    out["days_left"] = _days_left(acc)
+    fields = "username,media_count" if _is_unified(acc) else "user_id,username,account_type,media_count"
     try:
-        info = _call("GET", "me", tok, params={"fields": "user_id,username,account_type,media_count"})
+        info = _call("GET", _self_path(acc), tok, params={"fields": fields})
         _remember_username(acc, info.get("username"))
         out.update(username=info.get("username"), account_type=info.get("account_type"), media_count=info.get("media_count"))
         lim = _call("GET", f"{uid}/content_publishing_limit", tok, params={"fields": "quota_usage,config"})
@@ -441,6 +507,9 @@ def status(account=None) -> dict:
 def refresh_token(account=None) -> bool:
     """Ask Instagram for a fresh 60-day token for one account. The token must be at least 24 hours old."""
     uid, tok, acc = _creds(account)
+    if _is_unified(acc):
+        raise InstagramApiError("This account uses a Unified login token, which is not renewed from here. It lasts as "
+                                "long as you chose in the Meta app; if it stops working, generate a new one and paste it.")
     r = requests.get(f"{GRAPH}/refresh_access_token",
                      params={"grant_type": "ig_refresh_token", "access_token": tok}, timeout=30)
     body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
@@ -461,7 +530,7 @@ def refresh_token(account=None) -> bool:
 def refresh_if_due():
     """Renew every account's token about every 20 days. Does nothing for tokens that are newer than that."""
     for a in accounts():
-        if time.time() - a.get("refreshed_at", 0) > REFRESH_AFTER_DAYS * 86400:
+        if not _is_unified(a) and time.time() - a.get("refreshed_at", 0) > REFRESH_AFTER_DAYS * 86400:
             try:
                 refresh_token(a["id"])
             except Exception as e:
