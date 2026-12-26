@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { savedSongVia, type SongVia } from "../utils/songRoute";
 import { api } from "../api/client";
 import type { GalleryFile, GenerationResult, InstaTrack, TaskKey } from "../api/types";
 import { useApp } from "./AppContext";
@@ -24,9 +25,10 @@ export interface PostOptions {
   clipStart: number;                     // seconds into the song where the clip starts
   clipLen: number;                       // clip length in seconds
   mp3: string;                           // chosen file in the music folder
+  songVia: SongVia;                      // song source for accounts that can use the official Audio API
 }
 
-const DEFAULT_POST_OPTS: PostOptions = { files: [], format: "carousel", secondsPer: 3, audio: "none", track: null, account: "", trackSource: "manual", clipStart: 0, clipLen: 30, mp3: "" };
+const DEFAULT_POST_OPTS: PostOptions = { files: [], format: "carousel", secondsPer: 3, audio: "none", track: null, account: "", trackSource: "manual", clipStart: 0, clipLen: 30, mp3: "", songVia: savedSongVia() };
 
 interface StudioState {
   postOpts: PostOptions;

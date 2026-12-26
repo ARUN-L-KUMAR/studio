@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import clsx from "clsx";
 import { api } from "../../api/client";
 import { useApp } from "../../context/AppContext";
+import { songRoute } from "../../utils/songRoute";
 import { useStudio } from "../../context/StudioContext";
 import { clipDefaults, pickBestTrack } from "../../utils/media";
 import Spinner from "../ui/Spinner";
@@ -27,7 +28,8 @@ function readAuto(): boolean {
 export default function SuggestedSound() {
   const { song, postOpts: o, setPostOpts } = useStudio();
   const { health } = useApp();
-  const igReady = !!health?.keys.instagram.configured;
+  const route = songRoute(health, o);
+  const igReady = !!health?.keys.instagram.configured || route.via === "official";
   // Instagram has no way to put a song on a carousel (several pictures posted as one swipeable post)
   const songAllowed = !(o.files.length > 1 && o.format === "carousel");
 
@@ -58,7 +60,7 @@ export default function SuggestedSound() {
     lastQuery.current = query;
     setStatus("searching");
     api
-      .musicSearch(query)
+      .musicSearch(query, o.account, route.via)
       .then(({ tracks }) => {
         if (cancelled) return;
         const best = pickBestTrack(query, tracks);
@@ -75,7 +77,7 @@ export default function SuggestedSound() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [song, auto, igReady, songAllowed]);
+  }, [song, auto, igReady, songAllowed, route.via]);
 
   // If a song was chosen and the post then became a carousel, drop it so Publish does not fail
   useEffect(() => {

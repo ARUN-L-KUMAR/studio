@@ -70,6 +70,8 @@ export interface Health {
       mode: string;
       configured: boolean;
       username: string | null;
+      /** The account the Instagram Login session is really logged in as (may differ from username) */
+      session_username?: string | null;
       session_cached: boolean;
       /** The official Instagram API (token + Cloudinary) is set up in .env */
       official_api?: boolean;
@@ -218,6 +220,8 @@ export interface IgAccount {
   username: string | null;
   default: boolean;
   days_left: number | null;
+  /** Can search and attach songs through the official API (connected with a Unified login token) */
+  songs?: boolean;
 }
 
 export interface IgPostMedia {
@@ -348,6 +352,10 @@ export interface InstaTrack {
   preview: string;
   /** Instagram's suggested start points, in milliseconds */
   highlights: number[];
+  /** "official" = Meta's Audio API (no start point can be chosen); "instagram" = the Instagram Login session */
+  source?: "official" | "instagram";
+  /** Official API only: Meta's music catalog, or an original sound from someone's Reel */
+  kind?: "music" | "original_sound";
 }
 
 export interface LocalTrack {
@@ -365,6 +373,7 @@ export interface PostRequest {
   seconds_per_image?: number;
   account?: string;
   track_id?: string;
+  track_source?: "official" | "instagram";
   track_start_ms?: number;
   track_clip_ms?: number;
   local_track?: string;

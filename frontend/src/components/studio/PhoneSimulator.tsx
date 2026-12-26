@@ -4,12 +4,13 @@ import clsx from "clsx";
 import { useApp } from "../../context/AppContext";
 import { useStudio } from "../../context/StudioContext";
 import { PhoneIdle } from "../art/Scenes";
+import { postingAccount } from "../../utils/songRoute";
 
 export default function PhoneSimulator() {
   const { media, caption, prompt, song, postOpts } = useStudio();
   const { health } = useApp();
-  // The Instagram username saved in Settings; shown exactly as it will appear on the post
-  const handle = health?.keys.instagram.username?.trim() || "your_username";
+  // The account this post will really appear on (selected account, or the session account for session songs)
+  const handle = postingAccount(health, postOpts) || "your_username";
   const video = useRef<HTMLVideoElement>(null);
   const [liked, setLiked] = useState(false);
   const [pop, setPop] = useState(false);

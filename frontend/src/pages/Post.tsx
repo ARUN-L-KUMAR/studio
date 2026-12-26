@@ -15,6 +15,7 @@ import { api } from "../api/client";
 import type { GalleryFile, GalleryListing } from "../api/types";
 import StatusBadges from "../components/vault/StatusBadges";
 import { fileToResult } from "../utils/media";
+import { sessionAccount } from "../utils/songRoute";
 
 const MAX_ITEMS = 10;
 
@@ -141,9 +142,12 @@ export default function Post() {
     setScheduleOpen(true);
   };
 
+  const sessionUser = sessionAccount(health);
   const igTitle = official ? "Instagram API connected" : igReady ? "Instagram connected" : sessionExpired ? "Instagram session expired" : "Instagram not connected";
   const igText = official
-    ? (accountList.length > 1 ? "Posts go to the active account (top bar). Pick another with “Post to” for this post only. Songs post to the browser-login account." : "Posts photos, Reels and carousels with your access token. Songs use your browser session.")
+    ? (accountList.length > 1
+        ? `Posts go to the active account (top bar). Pick another with “Post to” for this post only. Songs from the Instagram session post to ${sessionUser ? `@${sessionUser}` : "the Instagram Login account"}.`
+        : `Posts photos, Reels and carousels with your access token. Songs from the Instagram session post to ${sessionUser ? `@${sessionUser}` : "the Instagram Login account"}.`)
     : igReady ? (health?.keys.instagram.preview ?? "Ready to publish.")
     : sessionExpired ? "Instagram logged you out. Paste a fresh session ID in Settings." : "Add your login or session ID before publishing.";
   const liveTitle = dry ? "Dry run is on" : "Live publishing is on";

@@ -398,6 +398,16 @@ export default function Settings() {
                 <span className={`badge ${igBadge[0]}`}>{igBadge[1]}</span>
               </div>
               <p className="text-[13px] text-muted mb-5">Logs in with the mobile client protocol and caches the session to <code>ig_session.json</code>. No Facebook Page or Graph API needed.</p>
+              {ig?.session_username && (
+                <p className="text-[13px] mb-5">
+                  Session logged in as <strong>@{ig.session_username}</strong>. Songs from the Instagram session post here.
+                  {ig.username && ig.username.toLowerCase() !== ig.session_username.toLowerCase() && (
+                    <span className="block text-warning mt-1">
+                      The username below (@{ig.username}) is a different account. If this session ends, the automatic re-login uses that username and password, so it would switch to @{ig.username}.
+                    </span>
+                  )}
+                </p>
+              )}
               <div className="form-grid">
                 <div className="field">
                   <label className="label" htmlFor="igu">Username</label>

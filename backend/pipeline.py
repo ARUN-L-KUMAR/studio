@@ -479,7 +479,7 @@ def add_music(video_path, track=None):
     return out
 
 
-def make_slideshow(image_paths, seconds_per=3.0, audio=None, volume=None):
+def make_slideshow(image_paths, seconds_per=3.0, audio=None, volume=None, max_per=10.0):
     """Turn one or more pictures into a vertical 1080x1920 Reel video, each shown for `seconds_per` seconds
     over a blurred copy of itself (no black bars). If `audio` is given it plays under the slideshow and
     fades out at the end. Returns the path of the new mp4 in the output folder."""
@@ -487,7 +487,7 @@ def make_slideshow(image_paths, seconds_per=3.0, audio=None, volume=None):
     if not paths:
         raise ValueError("No pictures to build a slideshow from.")
     n = len(paths)
-    d = min(10.0, max(1.0, float(seconds_per)))
+    d = min(float(max_per), max(1.0, float(seconds_per)))
     total = n * d
     vol = CFG["music"].get("volume", 0.8) if volume is None else volume
 

@@ -83,6 +83,7 @@ export default function CaptionStudio({ onSchedule, footer }: { onSchedule: () =
         is_video: multi ? files[0].is_video : media!.is_video,
         account: o.account || undefined,
         track_id: o.audio === "instagram" ? o.track?.id : undefined,
+        track_source: o.audio === "instagram" ? o.track?.source : undefined,
         track_start_ms: o.audio === "instagram" ? o.clipStart * 1000 : undefined,
         track_clip_ms: o.audio === "instagram" ? o.clipLen * 1000 : undefined,
         local_track: o.audio === "mp3" ? o.mp3 : undefined,

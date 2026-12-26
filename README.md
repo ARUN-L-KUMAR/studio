@@ -72,7 +72,10 @@ Open <http://localhost:8000>. For development with hot reload run `npm run dev` 
    - **API setup with Instagram login** (older Meta apps): a token per account, starting with `IGAA`. It lasts 60 days and is renewed automatically while the server runs.
    - **API setup with Unified login** (the only option in newer Meta apps): a system-user token. Pasting it connects every Instagram account it was given. It is not renewed by the app; it lasts as long as you chose when you set up the configuration.
 
-Songs on posts use a phone-style login (username and password, or a session ID) in addition to the official API.
+Songs on posts come from one of two places, picked by the account you post to:
+
+- **Accounts on a Unified login token:** Meta's official Audio API. No session needed and the post goes to the selected account, but only music Meta has cleared for apps (some popular songs are missing), only on Reels (a photo is posted as a still Reel), and Instagram picks which part of the song plays.
+- **Other accounts:** a phone-style login (username and password, or a session ID) in Settings → Instagram Login. Full Instagram library and you choose the part of the song, but Instagram can log the session out.
 
 ## Daily automations
 

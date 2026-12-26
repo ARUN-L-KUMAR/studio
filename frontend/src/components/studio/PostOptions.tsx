@@ -3,9 +3,11 @@ import { Check, GalleryHorizontal, Music, Pause, Play, Scissors, Search, Upload,
 import clsx from "clsx";
 import { api } from "../../api/client";
 import type { InstaTrack, LocalTrack } from "../../api/types";
+import { useApp } from "../../context/AppContext";
 import { useStudio, type AudioMode } from "../../context/StudioContext";
 import { useToast } from "../../context/ToastContext";
 import { clipDefaults } from "../../utils/media";
+import { saveSongVia, songRoute, type SongVia } from "../../utils/songRoute";
 import Segmented from "../ui/Segmented";
 import Select from "../ui/Select";
 import Spinner from "../ui/Spinner";
@@ -15,6 +17,8 @@ const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms 
 /** Card on the Post page: carousel or slideshow, and which sound to use. */
 export default function PostOptions() {
   const { postOpts: o, setPostOpts, song, media } = useStudio();
+  const { health } = useApp();
+  const route = songRoute(health, o);
   const toast = useToast();
   const count = o.files.length;
   const hasVideo = o.files.some((f) => f.is_video);
@@ -24,6 +28,7 @@ export default function PostOptions() {
   const [results, setResults] = useState<InstaTrack[]>([]);
   const [searching, setSearching] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [source, setSource] = useState<"official" | "instagram" | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
 
   // Own audio files
@@ -37,6 +42,19 @@ export default function PostOptions() {
     return () => audio.current?.pause();
   }, []);
 
+  // Song search depends on the account (official API or session): a new account means a new search
+  const firstAccount = useRef(true);
+  useEffect(() => {
+    if (firstAccount.current) {
+      firstAccount.current = false;
+      return;
+    }
+    setResults([]);
+    setSource(null);
+    if (o.track?.source === "official") setPostOpts({ track: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [o.account]);
+
   // Start the search box with the AI's suggested song the first time Instagram songs is chosen
   useEffect(() => {
     if (o.audio === "instagram" && !query && song) setQuery(song.replace(/\s+/g, " ").trim());
@@ -47,8 +65,9 @@ export default function PostOptions() {
     if (!query.trim()) return toast("Type a song or artist first", "info");
     setSearching(true);
     try {
-      const d = await api.musicSearch(query);
+      const d = await api.musicSearch(query, o.account, route.via);
       setResults(d.tracks);
+      setSource(d.source);
       if (!d.tracks.length) toast("No songs found. Try a different search", "info");
     } catch (e) {
       toast((e as Error).message, "error");
@@ -64,9 +83,14 @@ export default function PostOptions() {
     }
     audio.current?.pause();
     if (!t.preview) return toast("No preview available for this song", "info");
-    audio.current = new Audio(t.preview);
-    audio.current.onended = () => setPlaying(null);
-    audio.current.play().catch(() => toast("Could not play the preview", "error"));
+    const a = new Audio(t.preview);
+    audio.current = a;
+    a.onended = () => setPlaying(null);
+    a.play().catch((e: Error) => {
+      if (e.name === "AbortError" || audio.current !== a) return;   // another preview was started: not an error
+      setPlaying(null);
+      toast("Could not play the preview", "error");
+    });
     setPlaying(t.id);
   };
 
@@ -117,6 +141,15 @@ export default function PostOptions() {
     a.onended = stopClip;
     clipAudio.current = a;
     setClipPlaying(true);
+  };
+
+  const changeVia = (songVia: SongVia) => {
+    saveSongVia(songVia);
+    audio.current?.pause();
+    setPlaying(null);
+    setResults([]);
+    setSource(null);
+    setPostOpts({ songVia, track: null });      // a song from one source can't be posted through the other
   };
 
   const chooseTrack = (t: InstaTrack) => {
@@ -186,6 +219,24 @@ export default function PostOptions() {
 
         {o.audio === "instagram" && (
           <div className="mt-4">
+            {route.canOfficial && (
+              <div className="mb-4">
+                <span className="label">Song source</span>
+                <Segmented<SongVia>
+                  value={route.via}
+                  onChange={changeVia}
+                  options={[
+                    { value: "official", label: "Official API" },
+                    { value: "session", label: "Instagram session" },
+                  ]}
+                />
+                <p className="hint mt-2 leading-snug">
+                  {route.via === "official"
+                    ? `Stable, and posts to @${route.target?.username ?? "the selected account"}. Only songs Meta clears for apps, and Instagram picks which part plays.`
+                    : `Full Instagram library and you choose the part of the song. Posts go to ${route.sessionUser ? `@${route.sessionUser}` : "the Instagram Login account"} (Settings → Instagram Login), not the selected account, and the session can be logged out.`}
+                </p>
+              </div>
+            )}
             <div className="flex gap-2">
               <input
                 className="input" value={query} placeholder="Song or artist"
@@ -200,7 +251,8 @@ export default function PostOptions() {
 
             {o.track && (() => {
               const t = o.track;
-              const durSec = Math.floor(t.duration_ms / 1000);
+              const official = t.source === "official";
+              const durSec = Math.floor(t.duration_ms / 1000) || 90;
               const maxStart = Math.max(0, durSec - o.clipLen);
               const setStart = (v: number) => setPostOpts({ clipStart: Math.max(0, Math.min(v, maxStart)) });
               return (
@@ -216,6 +268,12 @@ export default function PostOptions() {
                     </button>
                   </div>
 
+                  {official ? (
+                    <p className="hint leading-snug">
+                      Official API song: Instagram decides which part plays, the app can't pick a start point.
+                      {!isVideoPost && " The photo is posted as a still Reel as long as the length below."}
+                    </p>
+                  ) : (
                   <div>
                     <div className="label justify-between !mb-2">
                       <span className="flex items-center gap-1.5"><Scissors className="ic" />Part of the song</span>
@@ -239,6 +297,7 @@ export default function PostOptions() {
                     </div>
                     <div className="flex justify-between text-[11px] text-dim mt-1"><span>0:00</span><span>{mmss(t.duration_ms)}</span></div>
                   </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                     <div className="flex items-center gap-2">
@@ -249,13 +308,15 @@ export default function PostOptions() {
                         options={lengths.map((l) => ({ value: l, label: `${l}s` }))}
                       />
                     </div>
+                    {!official && (
                     <button className="btn btn-sm btn-secondary" onClick={playClip}>
                       {clipPlaying ? <Pause className="ic-sm w-4 h-4" /> : <Play className="ic-sm w-4 h-4 fill-current" />}
                       <span>{clipPlaying ? "Stop" : "Play this part"}</span>
                     </button>
+                    )}
                   </div>
 
-                  {t.highlights?.length > 0 && (
+                  {!official && t.highlights?.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="hint">Instagram suggests starting at</span>
                       {[...new Set(t.highlights.map((h) => Math.floor(h / 1000)))].sort((x, y) => x - y).map((sec) => (
@@ -297,7 +358,11 @@ export default function PostOptions() {
                 })}
               </ul>
             )}
-            <p className="hint mt-2">Songs come from Instagram's own library, so they are licensed for your post.</p>
+            <p className="hint mt-2">
+              {source === "official"
+                ? "Songs from Meta's official Audio API: only music Meta has cleared for apps, so some popular songs are missing. Posts go to the selected account."
+                : "Songs come from Instagram's own library, so they are licensed for your post."}
+            </p>
           </div>
         )}
 

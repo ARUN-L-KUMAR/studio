@@ -8,7 +8,9 @@ Official Instagram publishing, for ONE OR MORE accounts. Two kinds of token are 
 Each account has its own access token (ig_accounts.json). Pictures and videos must be reachable at a public URL, so
 each file is uploaded to Cloudinary first (CLOUDINARY_URL in .env, shared by all accounts).
 
-Supports: one photo, one Reel, and a carousel of 2-10 items (pictures and/or videos). It cannot attach Instagram songs.
+Supports: one photo, one Reel, and a carousel of 2-10 items (pictures and/or videos). Accounts on a Unified login token
+can also search Meta's Audio API and attach a song to a Reel (audio Meta has cleared for third-party apps, not the whole
+Instagram library). Instagram Login tokens cannot attach songs.
 
 An account given as None means the default account. The first account is imported from IG_USER_ID / IG_ACCESS_TOKEN
 in .env the first time this module is used.
@@ -107,7 +109,7 @@ def public_accounts() -> list:
     out = []
     for a in accounts():
         out.append({"id": str(a["id"]), "username": a.get("username"), "default": str(a["id"]) == str(d),
-                    "days_left": _days_left(a)})
+                    "days_left": _days_left(a), "songs": _is_unified(a)})
     return out
 
 
@@ -395,10 +397,17 @@ def post_photo(path, caption: str, account=None) -> dict:
     return _publish(uid, tok, c, acc.get("username"))
 
 
-def post_reel(path, caption: str, account=None) -> dict:
+def post_reel(path, caption: str, account=None, audio_id: str = None) -> dict:
+    """Post a Reel. audio_id (from search_audio) attaches that song; only accounts on a Unified login token can."""
     uid, tok, acc = _creds(account)
-    url = _host(Path(path))
-    c = _call("POST", f"{uid}/media", tok, data={"media_type": "REELS", "video_url": url, "caption": caption}, timeout=120)["id"]
+    data = {"media_type": "REELS", "caption": caption}
+    if audio_id:
+        if not _is_unified(acc):
+            raise InstagramApiError(_NO_AUDIO_MESSAGE)
+        # The song leads; the video's own sound (usually silence for generated clips) stays quietly underneath
+        data["audio_configuration"] = json.dumps({"audio_id": str(audio_id), "audio_volume": 100, "video_volume": 10})
+    data["video_url"] = _host(Path(path))
+    c = _call("POST", f"{uid}/media", tok, data=data, timeout=120)["id"]
     _wait_ready(c, tok, "Reel", timeout=600)
     return _publish(uid, tok, c, acc.get("username"))
 
@@ -438,6 +447,68 @@ def post_carousel(paths, caption: str, account=None) -> dict:
               data={"media_type": "CAROUSEL", "children": ",".join(children), "caption": caption})["id"]
     _wait_ready(c, tok, "carousel")
     return _publish(uid, tok, c, acc.get("username"))
+
+
+# ====================================================================== songs (Meta Audio API)
+_NO_AUDIO_MESSAGE = ("Songs through the official API need an account connected with a Unified login token (Meta's Audio "
+                     "API does not work with Instagram Login tokens). Connect the account with a Unified login token in "
+                     "Settings, or use the Instagram Login (session) for songs.")
+
+
+def supports_audio(account=None) -> bool:
+    """True when this account can search and attach songs through the official API."""
+    try:
+        return _is_unified(get_account(account))
+    except InstagramApiError:
+        return False
+
+
+def _audio_item(a: dict) -> dict:
+    """One Audio API result in the shape the song picker uses."""
+    original = a.get("audio_type") == "original_sound"
+    user = a.get("ig_username")
+    return {
+        "id": str(a.get("audio_id") or a.get("id")),
+        "title": a.get("title") or "Untitled",
+        "artist": (f"Original sound · @{user}" if original and user else a.get("display_artist") or (f"@{user}" if user else "")),
+        "duration_ms": int(a.get("duration_in_ms") or 0),      # Meta sends it as a string
+        "explicit": False,                                      # Meta does not report it
+        "highlights": [],                                       # nor suggested start points
+        "cover": a.get("cover_artwork_thumbnail_uri") or a.get("cover_artwork_thumbnail_url") or a.get("profile_picture_url") or "",
+        "preview": a.get("download_url") or "",                 # temporary link (about 1.5 days)
+        "source": "official",
+        "kind": "original_sound" if original else "music",
+    }
+
+
+def search_audio(query: str = "", account=None, limit: int = 15) -> list:
+    """Search the audio Meta allows third-party apps to use: its music catalog first, then original sounds (audio
+    from other people's Reels, where many film and regional songs are found). An empty query returns trending music.
+    Returns the same shape as the session-based song search, plus "source": "official" and "kind"."""
+    uid, tok, acc = _creds(account)
+    if not _is_unified(acc):
+        raise InstagramApiError(_NO_AUDIO_MESSAGE)
+    q = (query or "").strip()
+    kinds = ("music", "original_sound") if q else ("music",)
+    out, seen, errors = [], set(), []
+    for kind in kinds:
+        params = {"audio_type": kind, "user_id": uid}
+        if q:
+            params["search_query"] = q
+        try:
+            body = _call("GET", "ig_audio", tok, params=params)
+        except InstagramApiError as e:
+            errors.append(e)
+            continue
+        found = [a for a in (body.get("audio") or body.get("data") or []) if a.get("audio_id") or a.get("id")]
+        for a in found[:limit]:
+            item = _audio_item(a)
+            if item["id"] not in seen:
+                seen.add(item["id"])
+                out.append(item)
+    if errors and not out:
+        raise errors[0]
+    return out
 
 
 # ====================================================================== posts already on the account

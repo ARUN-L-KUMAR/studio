@@ -11,6 +11,7 @@ vault_meta.json
 ig_accounts.json
 ig_session.json
 ig_login_state.json
+ig_session_user.json
 ig_token_state.json
 hf_quota.json
 jobs.yaml

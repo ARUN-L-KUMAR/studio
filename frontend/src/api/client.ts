@@ -79,8 +79,11 @@ export const api = {
 
   post: (data: PostRequest) => request<PostResponse>("/api/post", json("POST", data)),
 
-  musicSearch: (q: string) =>
-    request<{ tracks: InstaTrack[] }>(`/api/music/search?q=${encodeURIComponent(q)}`),
+  /** Song search for an account ("" = the active one). source says which route answered. */
+  musicSearch: (q: string, account = "", via: "official" | "session" = "official") =>
+    request<{ tracks: InstaTrack[]; source: "official" | "instagram" }>(
+      `/api/music/search?q=${encodeURIComponent(q)}${account ? `&account=${encodeURIComponent(account)}` : ""}${via === "session" ? "&via=session" : ""}`,
+    ),
   localMusic: () => request<{ tracks: LocalTrack[] }>("/api/music/local"),
   uploadMusic: (file: File) => {
     const form = new FormData();

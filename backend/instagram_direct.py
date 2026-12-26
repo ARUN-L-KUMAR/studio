@@ -16,6 +16,7 @@ from instagrapi.exceptions import LoginRequired, ChallengeRequired, TwoFactorReq
 SESSION_FILE = Path(__file__).resolve().parent / "ig_session.json"
 
 LOGIN_STATE_FILE = Path(__file__).resolve().parent / "ig_login_state.json"
+SESSION_USER_FILE = Path(__file__).resolve().parent / "ig_session_user.json"   # which account the saved session is
 AUTO_LOGIN_COOLDOWN = 30 * 60   # after a failed login, the app waits this long before trying automatically again
 
 
@@ -25,6 +26,24 @@ def _cooldown_left() -> int:
         return max(0, int(failed_at + AUTO_LOGIN_COOLDOWN - time.time()))
     except Exception:
         return 0
+
+
+def session_username():
+    """Username of the account the saved session is logged in as (it can differ from IG_USERNAME, e.g. after
+    pasting another account's session ID). None until a login or a Test and Verify has run."""
+    try:
+        return json.loads(SESSION_USER_FILE.read_text(encoding="utf-8")).get("username") or None
+    except Exception:
+        return None
+
+
+def _remember_session_user(username, user_id=None):
+    if not username:
+        return
+    try:
+        SESSION_USER_FILE.write_text(json.dumps({"username": username, "user_id": str(user_id or "")}), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _mark_login(ok: bool):
@@ -67,6 +86,7 @@ def get_instagram_client(username: str = None, password: str = None, verificatio
             cl.login_by_sessionid(clean_sid)
             cl.account_info()          # login_by_sessionid does not check anything: make a real request
             cl.dump_settings(SESSION_FILE)
+            _remember_session_user(cl.username, getattr(cl, "user_id", None))
             print(f"[ig-direct] Session ID login successful for @{cl.username}! Cached to {SESSION_FILE.name}")
             return cl
         except Exception as sid_err:
@@ -108,6 +128,7 @@ def get_instagram_client(username: str = None, password: str = None, verificatio
     # 4. Save session to avoid logging in again
     try:
         cl.dump_settings(SESSION_FILE)
+        _remember_session_user(getattr(cl, "username", None) or username, getattr(cl, "user_id", None))
         print(f"[ig-direct] Saved fresh session to {SESSION_FILE.name}")
     except Exception as dump_err:
         print(f"[ig-direct] Note: Failed to dump session: {dump_err}")
@@ -138,8 +159,9 @@ def check_connection(username: str = None, password: str = None, verification_co
     When the user has just typed a session ID or password, the old saved session is ignored (it may be dead)."""
     explicit = bool(sessionid) or bool(password)
     cl = get_instagram_client(username, password, verification_code, sessionid, fresh=explicit, sessionid_only=sessionid_only)
+    acct = None
     try:
-        cl.account_info()                                  # a real request: proves the session works
+        acct = cl.account_info()                           # a real request: proves the session works
     except (LoginRequired, ClientForbiddenError) as err:
         if not _is_logged_out(err):
             raise
@@ -147,8 +169,11 @@ def check_connection(username: str = None, password: str = None, verification_co
             raise RuntimeError("Instagram logged this session out right away. Copy a newer sessionid cookie and try again.")
         print("[ig-direct] Saved session is dead, logging in again...")
         cl = fresh_login(username, password, verification_code, sessionid)
-        cl.account_info()
-    target_user = username or getattr(cl, "username", None) or os.environ.get("IG_USERNAME")
+        acct = cl.account_info()
+    # The account the session really belongs to: a pasted session ID may be another account than IG_USERNAME
+    real_user = getattr(acct, "username", None) or getattr(cl, "username", None)
+    _remember_session_user(real_user, getattr(cl, "user_id", None))
+    target_user = real_user or username or os.environ.get("IG_USERNAME")
     try:
         user_info = cl.user_info_by_username(target_user)
         SESSION_STATE["expired"] = False

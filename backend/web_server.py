@@ -18,7 +18,7 @@ from typing import Optional, List, Dict, Any
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import yaml
@@ -32,7 +32,7 @@ import automations
 import publish_log
 import vault_meta
 import usage_stats
-from urllib.parse import unquote
+from urllib.parse import unquote, quote, urlparse
 import captioner
 from batch import load_jobs, save_jobs, execute
 
@@ -114,6 +114,7 @@ class DirectPostRequest(BaseModel):
     seconds_per_image: float = 3.0            # slideshow only
     account: Optional[str] = None             # connected Instagram API account (id or @username); empty = default
     track_id: Optional[str] = None            # Instagram song chosen via /api/music/search
+    track_source: Optional[str] = None        # "official" = from Meta's Audio API (Unified login account), else the session search
     track_start_ms: int = 0                   # where in the song the clip starts
     track_clip_ms: int = 30000                # how long the clip plays
     local_track: Optional[str] = None         # file name of an audio file in the music folder
@@ -213,6 +214,7 @@ def check_health():
     cloudinary_ok = bool(env.get("CLOUDINARY_URL"))
     ig_user = env.get("IG_USERNAME")
     ig_pass = env.get("IG_PASSWORD")
+    session_user = _session_username()
     direct_ok = bool(ig_user and ig_pass)
     ig_id_ok = bool(env.get("IG_USER_ID"))
     ig_token_ok = bool(env.get("IG_ACCESS_TOKEN"))
@@ -245,12 +247,13 @@ def check_health():
             "instagram": {
                 "mode": "direct" if direct_ok else ("graph_api" if ig_token_ok else "none"),
                 "configured": direct_ok or ig_token_ok,
-                "username": ig_user,
+                "username": ig_user,                     # the login username saved in Settings (for the password login)
+                "session_username": session_user,        # the account the session is really logged in as
                 "session_cached": (BASE_DIR / "ig_session.json").exists(),
                 "official_api": instagram_api.configured(),
                 "official_accounts": instagram_api.public_accounts(),
                 "session_expired": bool(sys.modules.get("instagram_direct") and sys.modules["instagram_direct"].SESSION_STATE["expired"]),
-                "preview": f"@{ig_user} (Direct Login Active)" if direct_ok else (mask_token(env.get("IG_ACCESS_TOKEN")) if ig_token_ok else "Not Configured")
+                "preview": f"@{session_user or ig_user} (Direct Login Active)" if direct_ok else (mask_token(env.get("IG_ACCESS_TOKEN")) if ig_token_ok else "Not Configured")
             },
             "openai": {"configured": openai_ok, "preview": mask_token(captioner.get_key("openai"))},
             "cloudinary": {"configured": cloudinary_ok, "preview": "Configured" if cloudinary_ok else "Not Set"},
@@ -337,6 +340,16 @@ class IgCredentialsRequest(BaseModel):
     verification_code: Optional[str] = None
     session_id: Optional[str] = None
 
+def _session_username():
+    """Which account the saved Instagram Login session belongs to (see instagram_direct.session_username).
+    Read from its small file so the health check does not import instagrapi."""
+    try:
+        if not (BASE_DIR / "ig_session.json").exists():
+            return None
+        return json.loads((BASE_DIR / "ig_session_user.json").read_text(encoding="utf-8")).get("username") or None
+    except Exception:
+        return None
+
 @app.post("/api/settings/instagram")
 def update_instagram_credentials(payload: IgCredentialsRequest):
     if payload.username:
@@ -348,7 +361,9 @@ def update_instagram_credentials(payload: IgCredentialsRequest):
     if payload.session_id:
         update_env_variable("IG_SESSION_ID", payload.session_id.strip())
     
-    return {"status": "success", "username": os.environ.get("IG_USERNAME"), "message": f"Updated Instagram Direct Login for @{os.environ.get('IG_USERNAME')}"}
+    who = payload.username.strip() if payload.username else None
+    msg = f"Updated Instagram Direct Login for @{who}" if who else "Saved. Press Test and Verify to check the login."
+    return {"status": "success", "username": os.environ.get("IG_USERNAME"), "message": msg}
 
 @app.post("/api/instagram/verify")
 def verify_instagram_endpoint(payload: IgCredentialsRequest):
@@ -731,6 +746,14 @@ def post_content(payload: DirectPostRequest):
             raise HTTPException(status_code=400, detail="Instagram allows at most 10 items in one post.")
         if payload.track_id and payload.local_track:
             raise HTTPException(status_code=400, detail="Choose either an Instagram song or your own audio file, not both.")
+        official_song = bool(payload.track_id) and payload.track_source == "official"
+        if official_song:
+            import instagram_api as _off
+            if not _off.configured():
+                raise HTTPException(status_code=400, detail="Songs from the official API need the Instagram API set up (an account and the Cloudinary URL in Settings).")
+            if not _off.supports_audio(payload.account):
+                raise HTTPException(status_code=400, detail="This song came from the official search, but the account you are posting to "
+                                    "is not connected with a Unified login token. Search again with this account selected.")
 
         if multi and fmt == "carousel" and payload.track_id:
             raise HTTPException(status_code=400, detail="A song can't be added to a carousel. Post it without a song, use a Slideshow Reel, or post a single photo with the song.")
@@ -761,12 +784,19 @@ def post_content(payload: DirectPostRequest):
         elif local_audio and not multi and payload.is_video:
             post_path = Path(P.add_music(str(paths[0]), track=str(local_audio)))
             built_url = out_url(post_path)
+        elif official_song and not multi and not payload.is_video:
+            # The Audio API only attaches songs to Reels: a photo becomes a still Reel as long as the chosen clip
+            seconds = max(5.0, min(payload.track_clip_ms / 1000, 90.0))
+            post_path = Path(P.make_slideshow([paths[0]], seconds, max_per=90.0))
+            post_is_video = True
+            built_url = out_url(post_path)
 
         posted = False
         public_url = None
         import instagram_api as official
-        # Official API (token, no session cookies) for carousels, photos and Reels. Songs need the phone route.
-        use_official = official.configured() and not payload.track_id
+        # Official API (token, no session cookies) for carousels, photos and Reels, and for songs from the official
+        # search. Songs from the session search need the phone route.
+        use_official = official.configured() and (not payload.track_id or official_song)
         if use_official:
             try:
                 official.get_account(payload.account)       # fail early with a clear message
@@ -777,7 +807,8 @@ def post_content(payload: DirectPostRequest):
                 if album:
                     res = official.post_carousel(paths, payload.caption, account=payload.account)
                 elif post_is_video:
-                    res = official.post_reel(post_path, payload.caption, account=payload.account)
+                    res = official.post_reel(post_path, payload.caption, account=payload.account,
+                                             audio_id=payload.track_id if official_song else None)
                 else:
                     res = official.post_photo(post_path, payload.caption, account=payload.account)
             except official.InstagramApiError as e:
@@ -811,7 +842,7 @@ def post_content(payload: DirectPostRequest):
         if use_official and not dry_run:
             route = f" on @{(res or {}).get('account') or 'your account'}"
         elif payload.track_id:
-            route = " (songs post to the browser-login account)"
+            route = f" on @{_session_username() or os.environ.get('IG_USERNAME') or 'the Instagram Login account'}"
         what = "carousel" if album else ("slideshow Reel" if multi else ("Reel" if post_is_video else "photo"))
         if posted:
             vault_meta.mark_posted([*paths, post_path], (res or {}).get("account") if use_official else None, public_url)   # Vault label "Posted"
@@ -977,18 +1008,69 @@ def start_scheduler():
 
 # --- Music: Instagram song search and your own audio files ---
 @app.get("/api/music/search")
-def music_search(q: str):
+def music_search(q: str, account: str = "", via: str = ""):
+    """Song search. Accounts on a Unified login token use Meta's official Audio API unless via=session; the rest
+    use the Instagram Login session (the full library and a choice of clip, but the session can be logged out)."""
     if not q.strip():
         raise HTTPException(status_code=400, detail="Type a song or artist to search for.")
+    import instagram_api as official
+    if via != "session" and official.supports_audio(account or None):
+        try:
+            return {"tracks": _local_previews(official.search_audio(q.strip(), account or None)), "source": "official"}
+        except official.InstagramApiError as e:
+            raise HTTPException(status_code=502, detail=f"Song search (official API) failed: {e}")
     if not _instagram_direct_ready():
         raise HTTPException(status_code=400, detail="Instagram songs need the direct Instagram login. Connect it in Settings first.")
     try:
         from instagram_direct import search_tracks
-        return {"tracks": search_tracks(q.strip())}
+        return {"tracks": _local_previews(search_tracks(q.strip())), "source": "instagram"}
     except Exception as e:
         if type(e).__name__ == "InstagramSessionExpired":
             raise HTTPException(status_code=401, detail=str(e))
         raise HTTPException(status_code=502, detail=f"Instagram song search failed: {e}")
+
+_PREVIEW_HOSTS = (".fbcdn.net", ".cdninstagram.com")
+
+def _local_previews(tracks):
+    """Meta's CDN refuses to play song previews on other sites, so point them at /api/music/preview (served from here).
+    Used for both song searches: the official Audio API and the Instagram session."""
+    for t in tracks:
+        u = t.get("preview") or ""
+        if (urlparse(u).hostname or "").endswith(_PREVIEW_HOSTS):
+            t["preview"] = "/api/music/preview?u=" + quote(u, safe="")
+    return tracks
+
+@app.get("/api/music/preview")
+def music_preview(u: str, request: Request):
+    """Pass a song preview from Meta's CDN through to the browser. Meta's CDN blocks these files on other sites
+    (Cross-Origin-Resource-Policy), so the song list could not play them directly. Only Meta's CDN hosts are allowed."""
+    url = urlparse(u)
+    if url.scheme != "https" or not (url.hostname or "").endswith(_PREVIEW_HOSTS):
+        raise HTTPException(status_code=400, detail="Not a song preview link.")
+    import requests as _rq
+    headers = {"User-Agent": "Mozilla/5.0"}
+    if request.headers.get("range"):
+        headers["Range"] = request.headers["range"]       # lets the player seek
+    try:
+        r = _rq.get(u, headers=headers, stream=True, timeout=20)
+    except _rq.RequestException:
+        raise HTTPException(status_code=502, detail="Could not load the song preview.")
+    if r.status_code == 416:                                # asked past the end of the file: say so, as the CDN did
+        r.close()
+        return JSONResponse({"detail": "Range not satisfiable."}, status_code=416,
+                            headers={k: r.headers[k] for k in ("Content-Range",) if k in r.headers})
+    if r.status_code not in (200, 206):
+        r.close()
+        raise HTTPException(status_code=502, detail="The song preview has expired. Search again.")
+    passed = {k: r.headers[k] for k in ("Content-Length", "Content-Range", "Accept-Ranges") if k in r.headers}
+    passed["Cache-Control"] = "private, max-age=3600"
+
+    def body():
+        try:
+            yield from r.iter_content(64 * 1024)
+        finally:
+            r.close()
+    return StreamingResponse(body(), status_code=r.status_code, media_type=r.headers.get("Content-Type", "audio/mp4"), headers=passed)
 
 @app.get("/api/music/local")
 def list_local_music():
